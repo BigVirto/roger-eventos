@@ -292,6 +292,64 @@ Toda entrega de vídeo grava no `registro.txt` a resolução obtida e o cliente 
 
 **Onde tudo isso vive:** `PerfilMidia` em `core/pipeline.py` concentra o que muda entre música e vídeo (extensão, pasta, função de download, critério de escolha, número de fluxos). Preferir estender o perfil a espalhar `if é vídeo` pelo arquivo.
 
+## Usabilidade da janela (1.4.0)
+
+Seis pontos que confundiam ou irritavam no uso real. Todos vivem em `gui/main_window.py`,
+menos o campo `pasta` (em `core/pipeline.py`) e o tradutor (`core/mensagens.py`) — nenhum
+toca `main.py`, então a entrega inteira chega por atualização automática.
+
+**1. "📂 Abrir pasta" abria o lugar errado depois de playlist.** Playlist e álbum criam uma
+subpasta com o nome da lista, mas o botão sempre abria a pasta configurada: ele baixava 40
+faixas e não via nenhuma. `ResultadoProcessamento.pasta` passa a carregar o destino real, e
+a janela separa duas noções que antes eram a mesma:
+
+| | O que é | Quem usa |
+|---|---|---|
+| `_pasta_base()` | a pasta **configurada** da mídia atual | "Alterar pasta" |
+| `_pasta_atual()` | `_ultima_pasta` do último download, ou a base | "📂 Abrir pasta" e o rodapé |
+
+> **Não unificar de volta.** Se "Alterar pasta" agisse sobre `_pasta_atual()`, ele
+> configuraria "Top Brasil" como destino de tudo sem perceber.
+
+**2. "Alterar pasta" pergunta qual das duas** (`_perguntar_qual_pasta`). Antes agia sobre a
+mídia do último download — e como a janela abre em música, a pasta de **vídeos era
+inalcançável** até ele baixar um vídeo primeiro. A janelinha mostra os dois caminhos lado a
+lado, que é a única tela onde ele vê os dois de uma vez. Depois de salvar, o rodapé passa a
+mostrar a mídia que ele acabou de configurar — senão mexer na pasta de vídeos não mudaria
+nada na tela e pareceria que o app ignorou a escolha.
+
+**3. O link não é mais apagado quando dá errado.** `_destravar(limpar=...)`: só limpa quando
+o pedido terminou sem falha. Antes, para tentar de novo ele tinha que voltar ao navegador e
+copiar o link outra vez. Sobrando falha, o texto fica **selecionado** (um Ctrl+V substitui) e
+o log sugere repetir o mesmo botão — o que já baixava só o que faltava, via `_ja_existe`,
+mas ninguém tinha contado a ele.
+
+**4. Clicar durante um download responde** em vez de sair calado, que fazia ele clicar de
+novo achando que travou.
+
+**5. Fechar no meio pergunta antes** (`_ao_fechar`, no `WM_DELETE_WINDOW`). Confirmando, o
+app **cancela e espera até 3s** pela thread de trabalho antes do `destroy()`: é essa saída
+ordenada que dispara `_limpar_parciais`. Fechar direto deixava `.part`, `.webp` e `.m4a` na
+pasta, que ele veria como música quebrada.
+
+**6. Erro em português** (`core/mensagens.py`, `traduzir()`). "Sign in to confirm you're not
+a bot" não diz nada a ele. O que não casa com nenhum padrão volta como veio — tradução
+errada é pior que inglês, porque manda para o lado errado.
+
+> Os padrões de bloqueio/indisponível são os mesmos que `youtube.py` usa em
+> `_e_bloqueio_de_bot` e `e_bloqueio_definitivo` para decidir se vale repetir. **Ao
+> descobrir uma forma nova de bloqueio, atualizar os dois lugares**, senão o app tenta de
+> novo à toa enquanto a tela mostra a frase errada.
+>
+> `traduzir()` só é chamado ao escrever na tela. O texto técnico continua inteiro no
+> `registro.txt` e no relatório automático — trocar antes de registrar seria apagar a pista.
+
+**7. Avisa quando termina** (`_chamar_atencao`): `bell()` mais o botão piscando na barra de
+tarefas via `FlashWindowEx`. Só dispara em trabalho acima de 30s e com a janela fora de
+foco — apitar ao fim de uma música solta, com ele olhando, seria só barulho. Sai por
+`ctypes`, **sem dependência nova**: o pacote de atualização automática só troca `.py` e não
+instala biblioteca nenhuma.
+
 ## Robustez (fase 2)
 
 **Metadados ID3 + capa** (`core/metadata.py`): sem tags, Serato/Rekordbox/VirtualDJ mostram a biblioteca desorganizada — eles leem as tags, não o nome do arquivo. Faixas do YouTube recebem tags via pós-processadores do yt-dlp (`FFmpegMetadata` + `EmbedThumbnail`). Faixas do Spotify são **sobrescritas depois** com `mutagen` usando os dados exatos do Spotify, porque o título do vídeo do YouTube vem sujo ("... (Official Video) [HD] 4K"). O campo `album` recebe o nome da playlist/evento, agrupando o set no software de DJ. `mutagen` já vem junto por ser dependência do yt-dlp.
@@ -382,6 +440,17 @@ Teto de 20 envios/dia e 50 arquivos na fila, para um defeito em laço não virar
 o app não acusou erro nenhum mas o resultado saiu errado (ninguém automatiza isso).
 Desligar: `enviar_erros: false` em `configuracao.json`.
 
+> **O botão só aparece quando algo quebra** (1.4.0). Ele nasce despachado e é `pack`ado
+> por `_mostrar_relatar()` no erro geral ou quando a playlist terminou com falhas; o
+> próximo pedido o esconde de novo. Um botão de problema parado num app que está
+> funcionando não ajuda — só sugere que algo esteja errado quando não está.
+>
+> **O botão "🛟 Erros", que abria o `registro.txt` no Bloco de Notas, foi removido** na
+> mesma entrega, a pedido do Vitor: é uma peça de diagnóstico, não de uso. O arquivo
+> continua sendo gravado normalmente e o relatório automático já leva um trecho dele, então
+> nada se perde. Se o envio automático estiver desligado, o aviso de "📨 Relatar problema"
+> mostra o caminho do arquivo em texto — é o único lugar da janela que ainda o cita.
+
 **Testar sem gerar `.exe`**: `python tools/testar_envio_erros.py` provoca erros de
 mentira pelo caminho real e confere agrupamento/mascaramento localmente;
 `--enviar` manda de verdade (exige `URL_RECEPTOR` preenchido);
@@ -401,6 +470,9 @@ trechos do registro, e não precisam ficar visíveis à internet inteira.
 - **yt-dlp precisa ser atualizado periodicamente** (`pip install -U yt-dlp`) quando o YouTube muda algo — o projeto costuma lançar correção rápido. Depois de atualizar, gerar o `.exe` de novo.
 - **Uso comercial**: baixar do YouTube para tocar em eventos pagos pode esbarrar em direitos autorais e nos Termos de Uso do YouTube. O app resolve o lado técnico; licenciamento musical para eventos (ECAD etc.) é responsabilidade do usuário. Com vídeo isso fica mais visível: exibir clipe em telão é execução pública de obra audiovisual.
 - **Vídeo não tem escolha de resolução na janela**: é sempre até 1080p. Existe a chave `ALTURA_MAXIMA_VIDEO` em `core/youtube.py` para mudar isso no código; só virar botão se ele pedir.
+- **Um pedido por vez**: colar vários links de uma vez não é possível; clicar durante um download agora avisa, mas não enfileira.
+- **Sem tempo restante na barra**: o `hook_ytdlp` recebe `speed` e `eta` do yt-dlp e os descarta. Numa playlist de meia hora, a barra anda mas não diz quanto falta.
+- **Nenhum acesso ao `registro.txt` pela janela** desde 1.4.0 (o botão "🛟 Erros" foi removido). Para ver o arquivo é preciso abrir a pasta de dados — mas o relatório automático já leva o trecho relevante, então na prática ninguém precisa.
 - **Cancelar durante a junção de imagem e som não interrompe**: essa etapa (ffmpeg) leva alguns segundos e não é cancelável no meio. O cancelamento vale durante o download, que é a parte longa.
 - **Vídeo do Spotify depende de existir clipe no YouTube**: se a faixa só tiver upload de áudio com capa estática, é isso que vem — marcado como "pode ser só o áudio, sem imagem" no final.
 

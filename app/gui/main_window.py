@@ -9,7 +9,6 @@ não fica ligada: um seletor esquecido em "vídeo" transformaria a próxima play
 """
 
 import queue
-import subprocess
 import threading
 import time
 from pathlib import Path
@@ -163,21 +162,15 @@ class JanelaPrincipal(ctk.CTk):
             command=self._escolher_pasta,
         ).pack(side="left", padx=(8, 0))
 
-        # O relatório completo, para quem quiser ver o que aconteceu.
-        ctk.CTkButton(
-            rodape, text="🛟 Erros", height=34, width=80,
-            fg_color="transparent", border_width=1,
-            command=self._abrir_log,
-        ).pack(side="left", padx=(8, 0))
-
-        # Saída manual para o caso que nenhuma checagem automática pega: o app não
-        # acusou falha, mas o resultado saiu errado (versão ao vivo, playlist pela
-        # metade). Só o usuário percebe isso, e sem este botão ele não teria como contar.
-        ctk.CTkButton(
-            rodape, text="📨 Relatar problema", height=34, width=140,
-            fg_color="transparent", border_width=1,
+        # Criado, mas NÃO exibido: só aparece quando algo de fato quebrou (ver
+        # `_mostrar_relatar`). Um botão de problema parado num app que está funcionando
+        # não ajuda ninguém — só sugere que algo esteja errado quando não está.
+        self.botao_relatar = ctk.CTkButton(
+            rodape, text="📨 Relatar problema", height=34, width=160,
+            fg_color="transparent", border_width=1, border_color=COR_ATENCAO,
+            text_color=COR_ATENCAO, hover_color="#3a3a2a",
             command=self._relatar_problema,
-        ).pack(side="left", padx=(8, 0))
+        )
 
         rodape_texto = ctk.CTkFrame(self, fg_color="transparent")
         rodape_texto.pack(fill="x", padx=24, pady=(0, 14))
@@ -260,13 +253,25 @@ class JanelaPrincipal(ctk.CTk):
             "dados pessoais."
         )
 
+    def _mostrar_relatar(self, mostrar: bool = True) -> None:
+        """Põe ou tira o botão de relatar do rodapé.
+
+        Ele só existe quando há o que relatar. O registro completo continua sendo gravado
+        em `registro.txt` de qualquer jeito, e o relatório automático já leva um trecho
+        dele — nada se perde por o botão não estar sempre à vista.
+        """
+        if mostrar:
+            self.botao_relatar.pack(side="left", padx=(8, 0))
+        else:
+            self.botao_relatar.pack_forget()
+
     def _relatar_problema(self) -> None:
         """Manda o que estiver na fila e, se não houver nada, abre um relato do zero."""
         if not ocorrencias.vai_avisar():
             messagebox.showinfo(
                 "Envio desligado",
-                "O envio automático de erros está desligado neste app. "
-                "Use o botão 🛟 Erros e mande o arquivo pelo relatório manual.",
+                "O envio automático de relatórios está desligado neste app.\n\n"
+                f"Os detalhes do problema estão em:\n{registro.caminho_log()}",
             )
             return
 
@@ -282,14 +287,76 @@ class JanelaPrincipal(ctk.CTk):
         threading.Thread(target=trabalhar, daemon=True).start()
         self.rotulo_status.configure(text="Enviando relatório...")
 
+    def _perguntar_qual_pasta(self) -> str | None:
+        """Pergunta se ele quer mexer na pasta de músicas ou na de vídeos.
+
+        Antes, "Alterar pasta" agia sobre a mídia do último download — e como a janela abre
+        em música, a pasta de VÍDEOS era inalcançável até ele baixar um vídeo primeiro.
+        Perguntar também resolve outra coisa: os dois caminhos ficam à vista de uma vez, o
+        que o rodapé sozinho nunca mostra.
+
+        Devolve MUSICA, VIDEO ou None (ele fechou).
+        """
+        escolha: dict[str, str | None] = {"midia": None}
+
+        janela = ctk.CTkToplevel(self)
+        janela.title("Alterar pasta")
+        janela.resizable(False, False)
+        janela.transient(self)  # fica presa à janela principal, não some atrás dela
+
+        ctk.CTkLabel(
+            janela, text="Qual pasta você quer alterar?", font=("Segoe UI", 14, "bold")
+        ).pack(padx=24, pady=(20, 14), anchor="w")
+
+        def opcao(midia: str, rotulo: str, pasta: Path, cor: str | None) -> None:
+            linha = ctk.CTkFrame(janela, fg_color="transparent")
+            linha.pack(fill="x", padx=24, pady=(0, 10))
+
+            def escolher() -> None:
+                escolha["midia"] = midia
+                janela.destroy()
+
+            ctk.CTkButton(
+                linha, text=rotulo, width=130, height=38, font=("Segoe UI", 13, "bold"),
+                fg_color=cor, hover_color=None if cor is None else "#4880bd",
+                command=escolher,
+            ).pack(side="left")
+            # O caminho atual ao lado: sem isto ele escolheria às cegas qual dos dois mexer.
+            ctk.CTkLabel(
+                linha, text=str(pasta), font=("Segoe UI", 10), text_color=COR_NEUTRA,
+                anchor="w", wraplength=340, justify="left",
+            ).pack(side="left", padx=(12, 0), fill="x", expand=True)
+
+        opcao(MUSICA, "♪ Músicas", obter_pasta_downloads(), None)
+        opcao(VIDEO, "▶ Vídeos", obter_pasta_videos(), "#3a6ea5")
+
+        ctk.CTkButton(
+            janela, text="Cancelar", width=100, height=32, fg_color="transparent",
+            border_width=1, command=janela.destroy,
+        ).pack(padx=24, pady=(6, 20), anchor="e")
+
+        # `wait_visibility` antes do `grab_set`: agarrar uma janela que ainda não apareceu
+        # estoura no Windows. `wait_window` segura aqui até ele decidir.
+        janela.wait_visibility()
+        janela.grab_set()
+        janela.wait_window()
+        return escolha["midia"]
+
     def _escolher_pasta(self) -> None:
-        e_video = self._midia_atual == VIDEO
+        midia = self._perguntar_qual_pasta()
+        if midia is None:  # fechou sem escolher
+            return
+
+        e_video = midia == VIDEO
         tipo = "os vídeos" if e_video else "as músicas"
+        # Base da mídia ESCOLHIDA, não da mídia do último download: são coisas diferentes
+        # desde que a pergunta existe.
+        base = obter_pasta_videos() if e_video else obter_pasta_downloads()
         escolhida = filedialog.askdirectory(
             title=f"Escolha onde salvar {tipo}",
-            # Base, não `_pasta_atual()`: o seletor tem de abrir perto da pasta que ele
-            # está trocando, não dentro da subpasta da última playlist.
-            initialdir=str(self._pasta_base().parent),
+            # A pasta de cima, não `_pasta_atual()`: o seletor tem de abrir perto da pasta
+            # que ele está trocando, não dentro da subpasta da última playlist.
+            initialdir=str(base.parent),
         )
         if not escolhida:  # usuário fechou o seletor
             return
@@ -317,19 +384,11 @@ class JanelaPrincipal(ctk.CTk):
         # A pasta do último download deixou de valer: o rodapé passaria a mostrar um
         # caminho antigo logo depois de ele escolher um novo.
         self._ultima_pasta = None
-        self.rotulo_pasta.configure(text=self._texto_pasta())
+        # O rodapé passa a mostrar a mídia que ele acabou de configurar. Sem isto, mexer na
+        # pasta de vídeos não mudaria nada na tela e pareceria que o app ignorou a escolha.
+        self._definir_midia_atual(midia)
         self._escrever(f"  Pasta de {'vídeos' if e_video else 'músicas'} alterada para: {destino}")
         registro.info(f"pasta de {'vídeos' if e_video else 'músicas'} alterada para: {destino}")
-
-    def _abrir_log(self) -> None:
-        caminho = registro.caminho_log()
-        if not caminho.exists():
-            caminho.write_text(
-                "Ainda não há nada registrado. Este arquivo guarda o que aconteceu "
-                "nos downloads e ajuda a descobrir a causa de qualquer problema.\n",
-                encoding="utf-8",
-            )
-        subprocess.Popen(["notepad.exe", str(caminho)])
 
     # ------------------------------------------------------------------- ações
 
@@ -358,6 +417,9 @@ class JanelaPrincipal(ctk.CTk):
         # Enquanto baixa, o rodapé volta a apontar para a pasta configurada: a do download
         # anterior deixou de ser a resposta e a nova ainda não se sabe.
         self._ultima_pasta = None
+        # O problema anterior já foi contado; este pedido começa limpo. Se falhar de novo,
+        # o botão volta sozinho.
+        self._mostrar_relatar(False)
         self._definir_midia_atual(midia)
         # Os dois travam: o que foi clicado explica o que está acontecendo, o outro só
         # não pode aceitar clique no meio de um download.
@@ -441,9 +503,8 @@ class JanelaPrincipal(ctk.CTk):
                     # registro e para o relatório automático em `_trabalhar`.
                     self._escrever(f"  ERRO: {mensagens.traduzir(dado)}", "erro")
                     self._contar_que_avisou(dado)
-                    self.rotulo_status.configure(
-                        text="Não deu certo. Veja o relatório de erros para detalhes."
-                    )
+                    self.rotulo_status.configure(text="Não deu certo.")
+                    self._mostrar_relatar()
                     self._destravar()
 
                 elif tipo == "avisado":
@@ -516,6 +577,7 @@ class JanelaPrincipal(ctk.CTk):
             self._escrever(
                 "  Clique de novo no mesmo botão para tentar só as que faltaram.", "atencao"
             )
+            self._mostrar_relatar()
 
         resumo = f"Pronto! {', '.join(partes)}."
         if incertas:
