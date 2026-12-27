@@ -45,6 +45,9 @@ DefaultGroupName=RE Play
 DisableProgramGroupPage=yes
 DisableDirPage=yes
 PrivilegesRequired=lowest
+; Não repetir a escolha de atalho da instalação anterior: o ícone antigo é apagado abaixo,
+; e sem criar o novo a pessoa ficaria sem ícone nenhum.
+UsePreviousTasks=no
 OutputDir=Saida
 OutputBaseFilename=Instalar-REPlay-BaixadorDeMusicas
 ; Faz a versão aparecer nas propriedades do arquivo — dá para conferir sem instalar.
@@ -62,7 +65,16 @@ UninstallDisplayIcon={app}\{#MeuExe}
 Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Criar atalho na Área de Trabalho"; GroupDescription: "Atalhos:"; Flags: checkedonce
+Name: "desktopicon"; Description: "Criar atalho na Área de Trabalho"; GroupDescription: "Atalhos:"
+
+[InstallDelete]
+; Até a 1.3.1 o app se chamava "Roger Eventos". Instalar por cima deixava o programa velho e
+; o ícone velho ao lado dos novos, e quem clicasse no antigo continuava na versão antiga
+; achando que tinha atualizado. Aconteceu no PC de quem mantém o app.
+Type: files; Name: "{app}\RogerEventos-BaixadorDeMusicas.exe"
+Type: files; Name: "{autodesktop}\Baixador de Músicas - Roger Eventos.lnk"
+Type: files; Name: "{group}\Baixador de Músicas - Roger Eventos.lnk"
+Type: files; Name: "{group}\Desinstalar Baixador de Músicas - Roger Eventos.lnk"
 
 [Files]
 Source: "..\app\dist\{#MeuExe}"; DestDir: "{app}"; Flags: ignoreversion

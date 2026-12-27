@@ -198,6 +198,10 @@ não há número duplicado para esquecer de subir. Sem isso, o instalador dizia 
 - **Config, log e atualizações vão para `%LOCALAPPDATA%\RogerEventos`** (`organizer.pasta_dados()`), separados do local de instalação. Sem isso, uma instalação em pasta protegida faria o app abrir mas não gravar nada.
 - **Desinstalar NÃO apaga as músicas** — só a config e o log. As músicas são o trabalho do usuário. *Testado: criei um MP3, desinstalei, o arquivo sobreviveu e a config foi removida.*
 
+- **Instalar por cima apaga o programa e o ícone "Roger Eventos"** (`[InstallDelete]`, desde o instalador da 1.4.1). Antes ficavam os dois lado a lado, e quem clicasse no ícone antigo continuava na versão velha achando que tinha atualizado. Por isso também `UsePreviousTasks=no`: sem ele, quem não tivesse marcado o atalho antes ficaria sem ícone nenhum.
+
+**Quem precisa reinstalar:** quem não vê número de versão no rodapé da janela. Esse número nasceu junto com a 1.2.0, a primeira que se atualiza sozinha.
+
 **O aviso azul do Windows (SmartScreen) vai aparecer** no primeiro uso, com ou sem instalador: o executável não tem assinatura digital paga (~US$200/ano, não compensa para uso interno). Orientar: "Mais informações" → "Executar assim mesmo".
 
 ## Gerar o .exe para o usuário
@@ -477,7 +481,7 @@ trechos do registro, e não precisam ficar visíveis à internet inteira.
 
 ## Limitações conhecidas
 
-- **Instalador de agosto/2026 não baixa música na primeira abertura**: o yt-dlp embutido (2026.07.04) já não funciona para áudio. Ele busca o novo em segundo plano e volta a baixar na abertura seguinte. Para máquina nova, gerar um instalador atualizado.
+- **Instalador envelhece**: o yt-dlp vai congelado nele. O de agosto/2026 (1.4.0) já não baixava música na primeira abertura em dezembro, só na segunda, depois de buscar o motor novo sozinho. Antes de mandar o instalador para alguém, conferir se ele é recente; se não for, atualizar `yt-dlp` **e** `yt-dlp-ejs` no ambiente e gerar outro.
 - **O yt-dlp é trocado com o app aberto**: no dia da atualização semanal, o que já estava carregado convive com arquivos novos até fechar o app. Pode falhar nessa sessão e volta ao normal ao reabrir.
 - **Playlists do Spotify acima de ~50 faixas**: a página pública devolve a lista em blocos e pode não trazer tudo. O app avisa no log quando o total cai num tamanho suspeito. Não validado com playlist grande de verdade — o usuário trabalha com playlists menores que isso.
 - **Formato da página do Spotify pode mudar**: ver "Decisões técnicas" acima.
