@@ -205,9 +205,9 @@ def _versao_do_ytdlp() -> tuple[str, str]:
         versao = "desconhecida"
 
     try:
-        from core.atualizador import caminho_yt_dlp_atualizado
+        from core.atualizador import usando_o_baixado
 
-        origem = "atualizado" if caminho_yt_dlp_atualizado() else "embutido"
+        origem = "atualizado" if usando_o_baixado() else "embutido"
     except Exception:  # noqa: BLE001
         origem = "desconhecida"
     return versao, origem

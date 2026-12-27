@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Callable
 
 import yt_dlp
+from yt_dlp.networking.exceptions import TransportError
+from yt_dlp.utils import ExtractorError
 
 from core import registro
 
@@ -50,13 +52,26 @@ _navegador_que_funciona: str | None = None
 # (13s) enquanto tv_embedded/android_vr levavam "not a bot" e os demais falhavam.
 # Tentar vários em ordem evita depender de cookies — que no Windows moderno o yt-dlp
 # quase nunca consegue ler (banco travado com o navegador aberto, ou App-Bound Encryption).
-CLIENTES = ("android", "ios", "android_vr", "web_embedded", "mweb", "web")
+#
+# "default" vem PRIMEIRO desde 2026-12-27, e não é um cliente: é o yt-dlp escolhendo. Quem
+# mantém o yt-dlp troca essa escolha a cada mudança do YouTube, e ela chega sozinha pela
+# atualização semanal. Com `android` cravado na frente, o app quebrou inteiro no dia em que
+# o YouTube parou de entregar áudio para ele — mesmo já tendo baixado o yt-dlp corrigido.
+# Os nomes fixos ficam como reserva, dos que entregam qualidade boa para os que não.
+CLIENTES = ("default", "web_embedded", "tv", "android_vr", "android", "ios", "mweb", "web")
 
 # Para VÍDEO a ordem tem que ser outra. Medido em 2026-08-08: `android` e `mweb` — os
 # únicos que passavam no bloqueio — oferecem **só 360p**. Não é limite do seletor de
 # formato: é a lista que o YouTube entrega para aquele aparelho. `web_embedded` oferece
 # H.264 até 1080p. Sem esta lista separada, todo vídeo saía borrado no telão.
-CLIENTES_VIDEO = ("web_embedded", "tv", "web_safari", "android", "ios", "mweb", "web")
+CLIENTES_VIDEO = (
+    "default", "web_embedded", "tv", "web_safari", "android_vr", "android", "ios", "mweb", "web",
+)
+
+# Quando respondem, costumam oferecer só o arquivo único de 360p — imagem borrada e som
+# comprimido junto. Servem para não ficar sem nada, mas não para virar o preferido só
+# porque UM vídeo falhou nos outros. Ver `_executar_com_fallback`.
+CLIENTES_DE_QUALIDADE_BAIXA = ("android_vr", "android", "ios", "mweb", "web")
 
 # Memória do que funcionou, SEPARADA por tipo de mídia. Uma memória só era armadilha:
 # baixar uma música memorizava `android`, e o vídeo seguinte reusava esse cliente e vinha
@@ -83,6 +98,11 @@ OPCOES_REDE = {
     # bastante o vídeo, que é grande, e ajuda também no áudio. Mantido baixo de propósito:
     # muitas conexões simultâneas do mesmo IP é justamente o que dispara o 429.
     "concurrent_fragment_downloads": 4,
+    # Deixa o yt-dlp buscar sozinho o yt-dlp-ejs, a peça que resolve os desafios do YouTube.
+    # Ela vai congelada no .exe, e o atualizador só troca o pacote yt_dlp/ — então o motor
+    # novo passava a exigir a 0.9 e encontrava a 0.8: sem formato nenhum, ou erro 403. O
+    # yt-dlp só baixa quando a embutida não serve, confere o hash e guarda em cache.
+    "remote_components": ["ejs:github"],
 }
 
 
@@ -113,6 +133,30 @@ def _e_bloqueio_de_bot(erro: Exception) -> bool:
     return "not a bot" in msg or "sign in to confirm" in msg or "cookies" in msg
 
 
+def _cliente_nao_serviu(erro: Exception) -> bool:
+    """Diz se o YouTube respondeu, mas sem nada que dê para baixar por ESTE cliente.
+
+    Não é bloqueio nem vídeo quebrado: é a lista de formatos que muda conforme o aparelho.
+    O mesmo vídeo que dá "Requested format is not available" num cliente baixa inteiro em
+    outro. Até a 1.4.0 isto não contava como motivo para trocar, e o app desistia no
+    primeiro da fila com oito alternativas sem tentar.
+
+    A regra é por TIPO de erro, não por lista de frases: o YouTube inventa mensagem nova a
+    cada mudança, e uma lista só cobre as que já vimos. Todo erro ao ler a página do vídeo
+    vale outra tentativa, menos falta de internet — aí trocar de cliente só multiplicaria a
+    espera. Erro de disco, de conversão ou cancelamento não passa por aqui.
+    """
+    msg = str(erro).lower()
+    if "other websites" in msg:
+        return True  # o dono proibiu o player embutido; nos outros clientes o vídeo existe
+    if e_bloqueio_definitivo(erro):
+        return False
+    if "http error 403" in msg or "requested format is not available" in msg:
+        return True
+    causa = (getattr(erro, "exc_info", None) or (None, None))[1]
+    return isinstance(causa, ExtractorError) and not isinstance(causa.cause, TransportError)
+
+
 def e_bloqueio_definitivo(erro: Exception) -> bool:
     """Diz se insistir é inútil.
 
@@ -121,7 +165,9 @@ def e_bloqueio_definitivo(erro: Exception) -> bool:
     vídeo removido ou privado.
     """
     msg = str(erro).lower()
-    if isinstance(erro, RuntimeError) and "bloqueando os downloads" in msg:
+    if isinstance(erro, RuntimeError) and (
+        "bloqueando os downloads" in msg or "mudou o jeito de entregar" in msg
+    ):
         return True
     return any(
         t in msg for t in ("private video", "video unavailable", "removed by the uploader",
@@ -134,8 +180,9 @@ def _opcoes_cliente(cliente: str) -> dict:
 
 
 def _executar_com_fallback(acao: Callable[[dict], object], midia: str = "audio") -> object:
-    """Roda `acao(opcoes_extra)` tentando contornar o bloqueio anti-bot do YouTube.
+    """Roda `acao(opcoes_extra)` trocando de cliente até o YouTube entregar.
 
+    Troca em dois casos: bloqueio anti-bot, e cliente que respondeu sem nada para baixar.
     Ordem: cliente que já funcionou → cada cliente da lista → cookies.txt → navegadores.
     Só desiste depois de tudo isso, e aí com uma mensagem em português.
 
@@ -146,6 +193,8 @@ def _executar_com_fallback(acao: Callable[[dict], object], midia: str = "audio")
 
     clientes = CLIENTES_VIDEO if midia == "video" else CLIENTES
     lembrado = _memoria_cliente.get(midia)
+    ultimo_erro: Exception | None = None
+    houve_bloqueio = False
 
     def memorizar(cliente: str | None) -> None:
         global _cliente_que_funciona
@@ -157,20 +206,41 @@ def _executar_com_fallback(acao: Callable[[dict], object], midia: str = "audio")
         try:
             return acao(_opcoes_cliente(lembrado))
         except Exception as exc:  # noqa: BLE001
-            if not _e_bloqueio_de_bot(exc):
+            if not (_e_bloqueio_de_bot(exc) or _cliente_nao_serviu(exc)):
                 raise
             memorizar(None)  # o que funcionava caiu: recomeça a busca
+            ultimo_erro = exc
+            houve_bloqueio = _e_bloqueio_de_bot(exc)
 
-    ultimo_erro: Exception | None = None
     for cliente in clientes:
+        if cliente == lembrado:
+            continue  # acabou de falhar logo acima
         try:
             resultado = acao(_opcoes_cliente(cliente))
-            memorizar(cliente)
-            return resultado
         except Exception as exc:  # noqa: BLE001
-            if not _e_bloqueio_de_bot(exc):
+            if not (_e_bloqueio_de_bot(exc) or _cliente_nao_serviu(exc)):
                 raise
             ultimo_erro = exc
+            houve_bloqueio = houve_bloqueio or _e_bloqueio_de_bot(exc)
+            continue
+
+        # Bloqueio vale para o IP inteiro: o que passou por ele serve para as próximas
+        # também. Já a falta de formato pode ser só daquele vídeo — memorizar um cliente
+        # de 360p por causa dela rebaixaria o resto da playlist sem ninguém perceber.
+        if houve_bloqueio or cliente not in CLIENTES_DE_QUALIDADE_BAIXA:
+            memorizar(cliente)
+        if ultimo_erro is not None:
+            registro.info(f"YouTube só atendeu pelo cliente reserva {cliente} ({midia})")
+        return resultado
+
+    if not houve_bloqueio:
+        # Cookies só ajudam contra bloqueio. Aqui nenhum aparelho recebeu formato, e varrer
+        # seis navegadores só faria o usuário esperar para ouvir a mesma resposta.
+        raise RuntimeError(
+            "O YouTube mudou o jeito de entregar este vídeo e o app não conseguiu baixar. "
+            "Tente outra versão da música. Se acontecer com todas, é o app que precisa de "
+            "conserto, e quem cuida dele já recebe o aviso sozinho."
+        ) from ultimo_erro
 
     cookies = _arquivo_cookies()
     if cookies:
@@ -326,6 +396,10 @@ def _baixar(
             "noprogress": True,
             "no_warnings": True,
             "noplaylist": True,
+            # Nunca continuar um .part: se um cliente cair no meio (403), o próximo pode
+            # oferecer outro formato com a mesma extensão, e emendar os dois daria um
+            # arquivo corrompido que "baixou com sucesso".
+            "continuedl": False,
             **opcoes_da_midia,
             **OPCOES_REDE,
             **extra,
@@ -344,7 +418,10 @@ def _baixar(
                 # o app entregava 360p, o download "dava certo", e só dava para saber
                 # abrindo o arquivo. Agora fica no registro.txt de toda entrega.
                 altura = _resolucao_baixada(info)
-                cliente = _memoria_cliente.get("video") or "padrão"
+                # Lido do pedido, não da memória: ela só é gravada depois, e apontava o
+                # cliente do download ANTERIOR.
+                args_youtube = extra.get("extractor_args", {}).get("youtube", {})
+                cliente = args_youtube.get("player_client", ["cookies"])[0]
                 if altura and altura < ALTURA_MINIMA_BOA:
                     registro.aviso(
                         f"vídeo baixado em apenas {altura}p (cliente {cliente}) — "

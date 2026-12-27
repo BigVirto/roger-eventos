@@ -57,6 +57,33 @@ def _carimbo() -> Path:
     return pasta_atualizacoes() / ARQUIVO_CARIMBO
 
 
+def usando_o_baixado() -> bool:
+    """Diz se o yt-dlp CARREGADO é o baixado. Existir em disco não prova que está em uso.
+
+    Os relatórios olhavam só o disco e diziam "2026.07.04 (atualizado)" com o embutido
+    rodando — uma pista falsa bem na hora de descobrir o que quebrou.
+    """
+    arquivo = getattr(sys.modules.get("yt_dlp"), "__file__", None)
+    if not arquivo:
+        return False
+    return Path(arquivo).resolve().is_relative_to(pasta_atualizacoes().resolve())
+
+
+def _esquecer_motor_ja_carregado() -> None:
+    """Tira da memória o yt-dlp embutido, para o baixado poder entrar no lugar.
+
+    Por que existe: quando há código do app atualizado, `atualizador_app` testa se ele
+    importa ANTES de este módulo rodar, e `core.youtube` puxa o yt_dlp do .exe. Dali em
+    diante mexer no sys.path não muda nada, e o app usava para sempre o motor congelado:
+    atualizar o app desligava a atualização do yt-dlp, em silêncio.
+
+    core/ e gui/ saem junto porque guardam referência ao yt_dlp antigo. Neste ponto da
+    abertura ainda não há estado nenhum neles a perder.
+    """
+    for nome in [m for m in sys.modules if m.split(".")[0] in ("yt_dlp", "core", "gui")]:
+        del sys.modules[nome]
+
+
 def _exe_foi_trocado() -> bool:
     """Diz se o .exe foi reinstalado depois que este yt-dlp foi baixado.
 
@@ -173,13 +200,16 @@ def preparar_sys_path() -> None:
         _marca_de_tempo().unlink(missing_ok=True)
         return
 
+    _esquecer_motor_ja_carregado()
     sys.path.insert(0, str(pasta))
     try:
         import yt_dlp  # noqa: F401
 
         yt_dlp.version.__version__  # noqa: B018 - confirma que o módulo está íntegro
+        # Íntegro não basta: tem de servir para o nosso código. Sem isto, um yt-dlp que
+        # renomeasse algo que usamos só estouraria ao abrir a janela.
+        import core.youtube  # noqa: F401
     except Exception:  # noqa: BLE001
         sys.path.remove(str(pasta))
         descartar_atualizacao()
-        for modulo in [m for m in sys.modules if m.startswith("yt_dlp")]:
-            del sys.modules[modulo]
+        _esquecer_motor_ja_carregado()

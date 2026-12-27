@@ -26,7 +26,7 @@ import re
 _TRADUCOES: list[tuple[str, str]] = [
     # Já sai em português de `youtube.py`, quando ele esgotou clientes, cookies e
     # navegadores. Repassar inteiro: é a mensagem mais completa que existe para esse caso.
-    (r"bloqueando os downloads", ""),
+    (r"bloqueando os downloads|mudou o jeito de entregar", ""),
 
     (
         r"not a bot|sign in to confirm|confirm you.?re not|too many requests|429",

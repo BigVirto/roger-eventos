@@ -247,8 +247,10 @@ def executar(versao_ativa: str, foi_atualizado: bool) -> int:
 
     from core import atualizador
 
-    origem = "atualizado" if atualizador.caminho_yt_dlp_atualizado() else "embutido"
-    placar.info(f"yt-dlp {yt_dlp.version.__version__} ({origem})")
+    em_uso = atualizador.usando_o_baixado()
+    placar.info(f"yt-dlp {yt_dlp.version.__version__} ({'atualizado' if em_uso else 'embutido'})")
+    if atualizador.caminho_yt_dlp_atualizado() and not em_uso:
+        placar.falha("Ha um yt-dlp mais novo baixado, mas o app esta usando o do .exe")
 
     print("RESULTADO: TUDO OK" if placar.falhas == 0 else f"RESULTADO: {placar.falhas} FALHA(S)")
     return 0 if placar.falhas == 0 else 1

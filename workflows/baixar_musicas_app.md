@@ -243,6 +243,18 @@ Este é o problema mais sério do projeto e provavelmente o que mais vai dar tra
 3. **Deno empacotado** (`tools/baixar_deno.py` → `app/bin/deno.exe`): o yt-dlp precisa de um runtime JavaScript para resolver os desafios do YouTube; sem ele cai em caminhos lentos/frágeis.
 4. `eh_playlist()` passou a decidir pela URL, sem consultar a rede — **sozinho economizou 322s por download avulso**, porque a consulta era feita e logo repetida pelo download.
 
+### A quebra de 19/12/2026: "Requested format is not available" (corrigido na 1.4.1)
+
+O app parou inteiro na máquina do usuário, música e vídeo, e **continuou parado depois de o yt-dlp se atualizar sozinho**. Eram três defeitos empilhados:
+
+1. **Desistia no primeiro cliente.** O YouTube parou de entregar áudio para `android`, o primeiro da lista. O app só trocava de cliente em bloqueio anti-bot; "sem formato" era tratado como erro final. Agora qualquer erro ao ler a página do vídeo troca de cliente (`_cliente_nao_serviu`), menos falta de internet e vídeo removido ou privado.
+2. **O yt-dlp novo precisa do `yt-dlp-ejs` novo.** O atualizador só troca o pacote `yt_dlp/`; o `yt_dlp_ejs` fica congelado no `.exe` (0.8.0), e desde a 2026.12.06 o yt-dlp exige a 0.9.0. Sintoma: poucos formatos, ou erro 403. Resolvido com `remote_components: ["ejs:github"]` em `OPCOES_REDE`: o próprio yt-dlp busca a peça certa, confere o hash e guarda em cache.
+3. **Atualizar o app desligava a atualização do yt-dlp.** O teste de import de `atualizador_app` carregava o yt-dlp do `.exe` antes de o baixado entrar no `sys.path`, e ele ficava ignorado. `atualizador.preparar_sys_path()` agora esquece o que já foi carregado. *Só apareceu rodando o `.exe` real com as duas atualizações presentes: em modo desenvolvimento tudo passava.*
+
+**`default` é o primeiro da lista, e deve continuar sendo.** É o yt-dlp escolhendo o cliente, e a escolha se atualiza junto com ele. Lista fixa envelhece; os nomes fixos são só reserva.
+
+**Como testar igual à máquina do usuário, sem mexer na sua:** rodar o `.exe` com `LOCALAPPDATA` apontando para uma pasta vazia, montar nela `RogerEventos/atualizacoes/yt_dlp` e `RogerEventos/app_atualizado`, e usar `--autoteste`. No fim, conferir a linha `yt-dlp X (atualizado)`: o autoteste reprova se houver um mais novo baixado e sem uso.
+
 **Se voltar a falhar:** primeiro `pip install -U yt-dlp` e regerar o `.exe` — a maioria dos bloqueios novos é corrigida upstream rapidamente. Depois disso, verificar se o Deno continua sendo baixado corretamente e se algum navegador do usuário tem sessão válida no YouTube.
 
 **Cuidado ao testar:** rodar muitos downloads seguidos do mesmo IP ativa o 429 e contamina qualquer medição de velocidade. Se os tempos parecerem absurdos, verifique o bloqueio antes de otimizar o código.
@@ -465,6 +477,8 @@ trechos do registro, e não precisam ficar visíveis à internet inteira.
 
 ## Limitações conhecidas
 
+- **Instalador de agosto/2026 não baixa música na primeira abertura**: o yt-dlp embutido (2026.07.04) já não funciona para áudio. Ele busca o novo em segundo plano e volta a baixar na abertura seguinte. Para máquina nova, gerar um instalador atualizado.
+- **O yt-dlp é trocado com o app aberto**: no dia da atualização semanal, o que já estava carregado convive com arquivos novos até fechar o app. Pode falhar nessa sessão e volta ao normal ao reabrir.
 - **Playlists do Spotify acima de ~50 faixas**: a página pública devolve a lista em blocos e pode não trazer tudo. O app avisa no log quando o total cai num tamanho suspeito. Não validado com playlist grande de verdade — o usuário trabalha com playlists menores que isso.
 - **Formato da página do Spotify pode mudar**: ver "Decisões técnicas" acima.
 - **yt-dlp precisa ser atualizado periodicamente** (`pip install -U yt-dlp`) quando o YouTube muda algo — o projeto costuma lançar correção rápido. Depois de atualizar, gerar o `.exe` de novo.
